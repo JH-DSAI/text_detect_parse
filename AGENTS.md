@@ -40,12 +40,14 @@ Commit `uv.lock`. CI uses `uv sync --locked` and fails if the lockfile is stale.
 src/text_detect_parse/
   __init__.py   public API re-exports (parse, Document, blocks, to_openai_string, main)
   models.py     TextBlock, TableBlock, ImageBlock, Document; markdown/dict rendering; save_images
+  richtext.py   Span (styled run) + merge/strip/to_plain/to_markdown; markdown escaping
+  omml.py       Office Math (OMML) -> LaTeX
   parser.py     parse() + one private parser per format (_parse_txt/_docx/_pdf), dispatch via _PARSERS
   openai.py     to_openai_string(): markdown with images inlined as data URLs
   cli.py        argparse CLI; main(argv) -> int
 tests/
-  conftest.py   fixtures that build tiny docx/pdf/txt files in code (no binary fixtures in the repo)
-  test_*.py     one file per module
+  conftest.py   fixtures that build tiny docx/pdf/txt files in code (no binary fixtures, except `data/`)
+  test_*.py     one file per module (test_end_to_end.py: tests/data docs vs golden markdown)
 .github/workflows/
   ci.yml        lint+format+types, tests (py3.12/3.13), build; also callable via workflow_call
   release.yml   on tag v*: CI -> build -> PyPI (trusted publishing) -> GitHub Release
@@ -70,6 +72,32 @@ Console script: `text-detect-parse = text_detect_parse.cli:main` (returns an int
   Heading levels come from style names (`Heading N`, `Title` -> 1; capped at 6), following `base_style`. Merged cells are
   de-duplicated by underlying `_tc` (horizontal: kept once; vertical: text in the first row, `""`
   below). Body-level `w:sdt` content is unwrapped; nested table text is flattened into the cell. Images inside table cells are not extracted.
+- **Rich text.** Parsers build `Span`s (`richtext.py`); `TextBlock.text` is the plain rendering and
+  `TextBlock.markdown` the styled one (`None` when identical). Lists are `list_marker`/`list_depth` on
+  ordinary `TextBlock`s; `join_blocks()` (models.py) keeps consecutive items in one list and is used by
+  `Document.to_markdown`, `Document.text` and `to_openai_string`.
+- **DOCX rich text:** formatting comes from python-docx `Run.font` falling back to the character style;
+  bold is dropped in headings. Hyperlinks resolve `r:id` via `part.rels` (external only) or `w:anchor`;
+  `fldSimple HYPERLINK` is handled, complex fields (`w:fldChar`) are not. Lists are resolved from `numPr`
+  on the paragraph or its style chain against `numbering.xml`, with per-`numId` counters (a new item
+  resets deeper levels; `startOverride` honoured). Numbering is walked with `iterchildren`, not XPath
+  (python-docx elements do not accept `namespaces=`). `wp:inline` pictures stay inside their `TextBlock` (marked by `IMAGE_MARK`
+  in `text`/`markdown`, objects in `TextBlock.images`; a paragraph of only pictures becomes `ImageBlock`s);
+  floating `wp:anchor` / VML pictures still split the paragraph into their own `ImageBlock`. Equations (`m:oMath`/`m:oMathPara`) become
+  `$latex$` inside `text`, including in table cells; table cells are otherwise plain text.
+- **PDF rich text:** uses `get_text("rawdict")` with `TEXT_COLLECT_STYLES` (needed for strikeout:
+  `span["char_flags"] & 1`) so links can be matched per character against `page.get_links()` (URI and internal GOTO links).
+  Bullet/number list items are detected from line text and split into their own blocks
+  (also a marker alone on its line, Word's Courier "o" sub-bullet, and `a.`/`iv.` markers, which are
+  renumbered `1.` `2.` per level like DOCX); nesting depth is
+  the rank of the left edge within a run of consecutive list blocks. No equation support.
+  Headings come only from the PDF outline (`get_toc`): a text block whose text equals an entry's title
+  (marker included) on that page becomes a heading of that level (bold dropped); no outline, no headings.
+  A GOTO link within 20pt of an outline entry's destination becomes `#slug` of that heading (same slugs
+  as DOCX, resolved after all pages are parsed so forward links work); otherwise it is dropped to plain
+  text. Pictures sharing a line of text become inline (`IMAGE_MARK`, joining the two halves PyMuPDF splits
+  the line into); other pictures are placed by position like tables (`_insert_by_position`), not at the end
+  of the page. Named destinations (`LINK_NAMED`) and links to other files are not handled.
 - **TXT:** paragraphs split on blank lines; UTF-8 (BOM tolerated) with latin-1 fallback.
 - **OpenAI string:** images in formats other than png/jpeg/gif/webp are re-encoded to PNG via
   pymupdf, or skipped with a `UserWarning`. The result is plain text to the model, not a vision
@@ -84,7 +112,9 @@ Console script: `text-detect-parse = text_detect_parse.cli:main` (returns an int
   not type-checked, but keep them annotated). `pymupdf`/`docx` are untyped, so the `parser` and
   `openai` modules relax `disallow_untyped_calls` in `pyproject.toml`.
 - Match the surrounding style: short docstrings, comments only for non-obvious "why".
-- Tests build their own documents in code; do not commit binary fixtures. Every new behavior needs a
+- Tests build their own documents in code; do not commit binary fixtures. The one exception is
+  `tests/data/test_parsing_doc.{docx,pdf}` (hand-made in Word) with their golden `.md` files, used by
+  `test_end_to_end.py`; regenerate goldens with `UPDATE_GOLDEN=1` and review the diff. Every new behavior needs a
   test, including both values of `parse_images`/`parse_tables` where relevant. Keep coverage >= 90%
   (currently ~99%).
 - Warnings: pass `stacklevel` to `warnings.warn`; give `zip` an explicit `strict=`.

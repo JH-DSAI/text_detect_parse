@@ -28,6 +28,21 @@ doc.to_markdown()  # or doc.to_dict()
 A flag set to `False` skips that content entirely (table text is not leaked into text blocks).
 `.txt` files contain neither, so the flags are no-ops there.
 
+## Rich text
+
+| | DOCX | PDF | TXT |
+| --- | --- | --- | --- |
+| Bold / italic / strikethrough | yes (direct and character-style formatting) | yes (bold/italic from font, strikeout from drawn lines) | passed through as written |
+| Links | yes (external URLs and `#bookmark` anchors) | URI links only | passed through as written |
+| Lists | yes (bullets, numbers, nesting, restarts) | detected from leading bullet/number text; nesting from indentation | passed through as written |
+| Equations | yes, converted to LaTeX | no (extracted as plain text, often garbled) | passed through as written |
+
+`TextBlock.text` is always plain text, except that DOCX equations appear as `$latex$` / `$$latex$$`.
+`TextBlock.markdown` holds the same content with inline styling (`**bold**`, `*italic*`, `~~strike~~`,
+`[text](url)`) and is `None` when it would equal `text`. List items carry `list_marker` (`-` or `3.`)
+and `list_depth`; `to_markdown()` and `doc.text` render them as lists.
+Styling inside table cells is not kept (cells are plain text, equations included).
+
 ## OpenAI-compatible input
 
 ```python
@@ -41,6 +56,8 @@ Text and tables are markdown; images are inlined in place as `![image](data:imag
 
 - PDF tables use PyMuPDF's table finder (ruled tables work best); scanned PDFs need OCR, which is not included.
 - DOCX images inside table cells are not extracted; cell text is.
+- PDF equations are not reconstructed: PDFs carry glyphs, not math structure.
+- PDF list detection is heuristic (a line starting with a bullet glyph, `-`, `1.` or `1)`).
 
 ## Development
 
