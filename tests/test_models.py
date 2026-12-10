@@ -14,7 +14,22 @@ def test_text_block_to_dict() -> None:
         "text": "hi",
         "level": 0,
         "page": 3,
+        "markdown": None,
+        "list_marker": None,
+        "list_depth": 0,
+        "images": [],
     }
+
+
+def test_inline_images_render_in_place() -> None:
+    img = ImageBlock(b"x", path=Path("a b.png"))
+    block = TextBlock("see \ufffc here", images=[img])
+    assert block.to_markdown() == "see ![image](a%20b.png) here"
+    assert block.to_markdown(image_markdown=lambda i: "<IMG>") == "see <IMG> here"
+    assert block.to_text() == "see  here"
+    doc = Document(Path("d.docx"), [block, ImageBlock(b"y")])
+    assert doc.images == [img, doc.blocks[1]]
+    assert block.to_dict(include_data=True)["images"][0]["data_base64"] == "eA=="
 
 
 def test_table_markdown() -> None:
@@ -87,3 +102,38 @@ def test_save_images(tmp_path: Path, png_bytes: bytes) -> None:
     names = sorted(p.name for p in (tmp_path / "out" / "imgs").iterdir())
     assert names == ["report_image_001.png", "report_image_002.jpg"]
     assert doc.images[0].path is not None and doc.images[0].path.read_bytes() == png_bytes
+
+
+def test_text_block_markdown_field_preferred() -> None:
+    b = TextBlock("bold", markdown="**bold**")
+    assert b.to_markdown() == "**bold**"
+    assert b.text == "bold"
+    assert TextBlock("Head", level=1, markdown="**Head**").to_markdown() == "# **Head**"
+
+
+def test_list_item_rendering() -> None:
+    top = TextBlock("one\ntwo", list_marker="-", markdown="**one**\ntwo")
+    nested = TextBlock("sub", list_marker="3.", list_depth=1)
+    assert top.to_markdown() == "- **one**\n  two"
+    assert top.to_text() == "- one\n  two"
+    assert nested.to_markdown() == "    3. sub"
+    assert TextBlock("h", level=1, list_marker="-").to_markdown() == "# h"  # headings win
+
+
+def test_consecutive_list_items_form_one_list() -> None:
+    doc = Document(
+        Path("d"),
+        [
+            TextBlock("intro"),
+            TextBlock("a", list_marker="-"),
+            TextBlock("b", list_marker="-"),
+            TextBlock("outro"),
+        ],
+    )
+    assert doc.to_markdown() == "intro\n\n- a\n- b\n\noutro\n"
+    assert doc.text == "intro\n\n- a\n- b\n\noutro"
+
+
+def test_table_cell_keeps_latex_backslashes_but_escapes_pipes() -> None:
+    md = TableBlock([[r"area $\pi r^2$ | a\b", r"$|x|$"]]).to_markdown()
+    assert md.splitlines()[0] == r"| area $\pi r^2$ \| a\\b | $\|x\|$ |"

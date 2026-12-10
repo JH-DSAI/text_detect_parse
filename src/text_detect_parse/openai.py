@@ -6,7 +6,7 @@ import base64
 import warnings
 from pathlib import Path
 
-from .models import Document, ImageBlock
+from .models import Block, Document, ImageBlock, join_blocks
 
 # Image formats accepted by OpenAI-compatible vision endpoints.
 _MIME = {
@@ -35,6 +35,11 @@ def _image_url(img: ImageBlock) -> str | None:
     return f"data:{_MIME[ext]};base64,{base64.b64encode(data).decode('ascii')}"
 
 
+def _inline_image(img: ImageBlock) -> str:
+    url = _image_url(img)
+    return f"![image]({url})" if url else ""
+
+
 def to_openai_string(doc: Document) -> str:
     """Render the document as one markdown string to place in a message.
 
@@ -42,12 +47,12 @@ def to_openai_string(doc: Document) -> str:
     image whose URL is a base64 data URL. Images in formats the endpoint is
     unlikely to accept are re-encoded to PNG, or skipped with a warning.
     """
-    parts: list[str] = []
+    parts: list[tuple[Block, str]] = []
     for block in doc.blocks:
         if isinstance(block, ImageBlock):
             if (url := _image_url(block)) is None:
                 continue
-            parts.append(f"![image]({url})")
-        elif md := block.to_markdown():
-            parts.append(md)
-    return "\n\n".join(parts) + "\n"
+            parts.append((block, f"![image]({url})"))
+        elif md := block.to_markdown(image_markdown=_inline_image):
+            parts.append((block, md))
+    return join_blocks(parts) + "\n"

@@ -48,3 +48,17 @@ def test_undecodable_image_skipped_with_warning() -> None:
 def test_empty_blocks_skipped() -> None:
     doc = Document(Path("d"), [TextBlock("a"), TableBlock([]), TextBlock("b")])
     assert doc.to_openai_string() == "a\n\nb\n"
+
+
+def test_openai_string_inlines_inline_images_in_text(tmp_path: Path) -> None:
+    import io
+
+    import docx
+    from conftest import PNG
+
+    d = docx.Document()
+    d.add_paragraph("before ").add_run().add_picture(io.BytesIO(PNG))
+    p = tmp_path / "i.docx"
+    d.save(str(p))
+    out = to_openai_string(parse(p))
+    assert out.startswith("before ![image](data:image/png;base64,")
